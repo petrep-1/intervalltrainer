@@ -122,6 +122,12 @@ h1 span{color:var(--brass)}
 .feedback strong{font-family:var(--display);font-size:20px;line-height:1.2}
 .feedback.ok strong{color:var(--good)} .feedback.no strong{color:var(--bad)}
 .feedback .kb{margin-top:8px}
+.cmp{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:4px}
+.cmpbtn{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);font:700 13px var(--body);padding:5px 12px 5px 9px;border-radius:999px;cursor:pointer;min-height:34px}
+.cmpbtn svg{width:16px;height:16px;flex:none}
+.cmpbtn.right{border-color:var(--good);color:var(--good)}
+.cmpbtn.wrong{border-color:var(--bad);color:var(--bad)}
+.cmpbtn:hover{background:var(--surface-2)}
 
 /* Klaviatur */
 .kb{position:relative;height:78px;border-radius:8px;overflow:hidden;background:var(--key-edge);border:1px solid var(--key-edge);max-width:100%}
@@ -992,11 +998,18 @@ function answer(s){
   fb.innerHTML = `<strong>${ok?"Richtig!":"Leider nicht."} Gesucht war: ${iv.name}</strong>
     <span>${nameOf(q.root)} → ${nameOf(second)} · ${q.semis} Halbtöne · ${MODES.find(m=>m.id===q.mode).name}</span>
     ${q.mode!=="harm"?`<span class="hint">Merkhilfe ${q.mode==="up"?"aufwärts":"abwärts"}: ${song}</span>`:""}
+    ${!ok && s>0 ? `<div class="cmp"><span class="hint">Vergleichen:</span>
+      <button type="button" class="cmpbtn right" data-cmp="${q.semis}">${SPK} Gesucht: ${iv.name}</button>
+      <button type="button" class="cmpbtn wrong" data-cmp="${s}">${SPK} Deine Wahl: ${ivBy(s).name}</button></div>` : ""}
     ${keyboard(q.root, second)}`;
+  // gesuchtes und falsch gewähltes Intervall auf demselben Startton anhören
+  const r0=q.root, m0=q.mode;
+  fb.querySelectorAll("[data-cmp]").forEach(b=>b.onclick=()=>playInterval(r0, +b.dataset.cmp, m0));
   document.getElementById("qNext").hidden=false;
   document.getElementById("qHint").textContent = "Mit „Nochmal hören“ kannst du vergleichen.";
   updateStats(); save();
 }
+const SPK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8.5a4.5 4.5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 function updateStats(){
   document.getElementById("sRight").textContent=right;
   document.getElementById("sTotal").textContent=total;
