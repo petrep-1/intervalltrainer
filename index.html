@@ -428,6 +428,17 @@ footer kbd{font:inherit;border:1px solid var(--line);border-bottom-width:2px;bor
     </div>
   </nav>
 
+  <details class="setbox" id="soundBox">
+    <summary><b>Klang</b><span id="sndSum"></span></summary>
+    <section class="settings">
+      <div><p class="label">Klangfarbe</p><div class="chips" id="sndInst"></div>
+        <p class="hint" style="margin:8px 0 0">Gilt für alle Übungen. Beim Antippen hörst du eine Hörprobe.</p></div>
+      <div><p class="label">Im Intervallquiz</p><div class="chips" id="sndVary"></div></div>
+      <label class="switch" for="sndSplit">Ton 1 und Ton 2 mit verschiedenen Instrumenten <input type="checkbox" id="sndSplit"></label>
+      <div id="sndPoolWrap"><p class="label">Instrumente für den Wechsel</p><div class="chips" id="sndPool"></div></div>
+    </section>
+  </details>
+
   <details class="setbox" id="settings">
     <summary><b>Einstellungen</b><span id="setSummary"></span></summary>
     <section class="settings">
@@ -872,7 +883,23 @@ function ac(){
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && ctx) ctxStale = true; });
 window.addEventListener("pageshow", e=>{ if(e.persisted && ctx) ctxStale = true; });
 const freq = m => 440*Math.pow(2,(m-69)/12);
-function tone(midi, t0, dur=1.3, vol=1){
+/* ---------- Klangfarben ----------
+   Alle Instrumente werden live erzeugt (keine Aufnahmen), damit die Seite
+   klein bleibt und offline läuft. */
+const INSTR={
+  piano:  {name:"Klavier"},
+  organ:  {name:"Orgel"},
+  guitar: {name:"Gitarre"},
+  flute:  {name:"Flöte"},
+  brass:  {name:"Blech"},
+  strings:{name:"Streicher"},
+  marimba:{name:"Marimba"},
+  sine:   {name:"Sinuston"}
+};
+const INSTR_IDS=Object.keys(INSTR);
+function tone(midi, t0, dur=1.3, vol=1, inst){
+  inst = inst || (state.snd && state.snd.inst) || "piano";
+  if(inst!=="piano") return voice(inst, midi, t0, dur, vol);
   const c = ac(), f = freq(midi);
   const out = c.createGain(); out.gain.value = 0.0001;
   const filt = c.createBiquadFilter(); filt.type="lowpass"; filt.frequency.value = Math.min(6000, f*8);
@@ -892,13 +919,110 @@ function tone(midi, t0, dur=1.3, vol=1){
   out.gain.exponentialRampToValueAtTime(0.12*vol,t0+0.35);
   out.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
 }
-function playInterval(root, semis, mode){
-  const c = ac(), t = c.currentTime+0.05;
-  if(mode==="harm"){ tone(root,t,1.8); tone(root+semis,t,1.8); }
-  else if(mode==="up"){ tone(root,t); tone(root+semis,t+0.75); }
-  else { tone(root,t); tone(root-semis,t+0.75); }
+// Baut einen Ton aus Oszillatoren; jede Klangfarbe hat eigene Obertöne und Hüllkurve
+function voice(inst, midi, t0, dur, vol){
+  const c=ac(), f=freq(midi), nodes=[];
+  const out=c.createGain(); out.gain.value=0.0001; nodes.push(out);
+  let last=out;
+  const lp=(fr,q=0.7)=>{ const b=c.createBiquadFilter(); b.type="lowpass"; b.frequency.value=fr; b.Q.value=q; nodes.push(b); return b; };
+  const osc=(type,fr,amp,target)=>{ const o=c.createOscillator(), g=c.createGain(); o.type=type; o.frequency.value=fr; g.gain.value=amp;
+    o.connect(g); g.connect(target||out); nodes.push(g); oscs.push(o); return o; };
+  const oscs=[];
+  let end=t0+dur;
+  const G=out.gain;
+  // Hüllkurve: Anschlag, Halten, Ausklingen
+  const sustainEnv=(att,lvl,rel)=>{ G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(lvl*vol,t0+att);
+    G.setValueAtTime(lvl*vol,Math.max(t0+att,end-0.001)); G.exponentialRampToValueAtTime(0.0001,end+rel); end+=rel; };
+  const vibrato=(o,rate,depth,delay)=>{ const l=c.createOscillator(), lg=c.createGain(); l.frequency.value=rate; lg.gain.setValueAtTime(0,t0);
+    lg.gain.linearRampToValueAtTime(o.frequency.value*depth,t0+delay); l.connect(lg); lg.connect(o.frequency); nodes.push(lg); oscs.push(l); };
+  if(inst==="organ"){
+    [[1,.42],[2,.3],[3,.16],[4,.1],[6,.06],[8,.04]].forEach(([h,a])=>osc("sine",f*h,a));
+    sustainEnv(0.025,0.19,0.08);
+  } else if(inst==="guitar"){
+    const b=lp(Math.min(9000,f*6),1.2); b.connect(out);
+    b.frequency.setValueAtTime(Math.min(9000,f*7),t0); b.frequency.exponentialRampToValueAtTime(Math.max(300,f*1.6),t0+0.6);
+    [[1,.5,"triangle"],[2,.28,"sine"],[3,.18,"sine"],[4,.1,"sine"],[5,.06,"sine"]].forEach(([h,a,ty])=>osc(ty,f*h,a,b));
+    G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(0.42*vol,t0+0.004);
+    G.exponentialRampToValueAtTime(0.12*vol,t0+0.25); G.exponentialRampToValueAtTime(0.0001,t0+Math.max(0.6,dur*1.2)); end=t0+Math.max(0.6,dur*1.2);
+  } else if(inst==="flute"){
+    const o=osc("sine",f,.55); osc("sine",f*2,.08); osc("sine",f*3,.03);
+    vibrato(o,5,0.006,0.25);
+    // leichtes Anblasgeräusch
+    const n=c.createBufferSource(), buf=c.createBuffer(1,c.sampleRate*0.25,c.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*(1-i/d.length);
+    n.buffer=buf; const bp=c.createBiquadFilter(); bp.type="bandpass"; bp.frequency.value=f*2; bp.Q.value=1.5;
+    const ng=c.createGain(); ng.gain.value=0.05; n.connect(bp); bp.connect(ng); ng.connect(out); nodes.push(bp,ng); oscs.push(n);
+    sustainEnv(0.07,0.21,0.12);
+  } else if(inst==="brass"){
+    const b=lp(f*2,2); b.connect(out);
+    b.frequency.setValueAtTime(f*1.2,t0); b.frequency.exponentialRampToValueAtTime(Math.min(8000,f*7),t0+0.06); b.frequency.exponentialRampToValueAtTime(Math.min(6000,f*3.5),t0+0.3);
+    const o=osc("sawtooth",f,.35,b); vibrato(o,5.2,0.004,0.35);
+    sustainEnv(0.04,0.5,0.1);
+  } else if(inst==="strings"){
+    const b=lp(Math.min(7000,f*4.5),0.8); b.connect(out);
+    const o1=osc("sawtooth",f*Math.pow(2,6/1200),.22,b), o2=osc("sawtooth",f*Math.pow(2,-6/1200),.22,b);
+    vibrato(o1,5.5,0.005,0.3); vibrato(o2,5.3,0.005,0.3);
+    sustainEnv(0.16,0.5,0.25);
+  } else if(inst==="marimba"){
+    osc("sine",f,.6); const h=osc("sine",f*4,.0); 
+    const hg=nodes[nodes.length-1].gain; hg.setValueAtTime(.22,t0); hg.exponentialRampToValueAtTime(0.0001,t0+0.12);
+    osc("sine",f*10,.04);
+    G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(0.5*vol,t0+0.003); G.exponentialRampToValueAtTime(0.0001,t0+Math.min(1.1,0.5+dur*0.4));
+    end=t0+Math.min(1.1,0.5+dur*0.4);
+  } else { // sine
+    osc("sine",f,.6);
+    sustainEnv(0.015,0.2,0.1);
+  }
+  last.connect(c.destination);
+  let left=oscs.length;
+  oscs.forEach(o=>{
+    o.onended=()=>{ if(--left===0) nodes.forEach(n=>{ try{ n.disconnect(); }catch(e){} }); try{ o.disconnect(); }catch(e){} };
+    o.start(t0); o.stop(end+0.05);
+  });
+}
+// insts: [Instrument Ton 1, Instrument Ton 2] – ohne Angabe die Standard-Klangfarbe
+function playInterval(root, semis, mode, insts){
+  const c = ac(), t = c.currentTime+0.05, [i1,i2] = insts || [];
+  if(mode==="harm"){ tone(root,t,1.8,1,i1); tone(root+semis,t,1.8,1,i2); }
+  else if(mode==="up"){ tone(root,t,1.3,1,i1); tone(root+semis,t+0.75,1.3,1,i2); }
+  else { tone(root,t,1.3,1,i1); tone(root-semis,t+0.75,1.3,1,i2); }
   pulse(2000);
 }
+
+/* --- Klang-Einstellungen --- */
+if(!state.snd) state.snd={};
+const SNDD={inst:"piano", vary:false, pool:["piano","guitar","flute","strings"], split:false};
+for(const k in SNDD) if(state.snd[k]===undefined) state.snd[k]=Array.isArray(SNDD[k])?[...SNDD[k]]:SNDD[k];
+// Instrumente für eine Quizfrage festlegen
+function quizInsts(){
+  const pool = state.snd.pool.length ? state.snd.pool : INSTR_IDS;
+  const first = state.snd.vary ? pick(pool) : state.snd.inst;
+  if(!state.snd.split) return [first, first];
+  let src = (state.snd.vary ? pool : pool.length>1 ? pool : INSTR_IDS).filter(i=>i!==first);
+  if(!src.length) src = INSTR_IDS.filter(i=>i!==first);
+  return [first, pick(src)];
+}
+function sndSample(inst){ const c=ac(), t=c.currentTime+0.03; [60,64,67].forEach((m,i)=>tone(m,t+i*0.22,0.7,0.9,inst)); }
+function sndSettings(){
+  chipGroup(document.getElementById("sndInst"), INSTR_IDS.map(i=>({v:i,label:INSTR[i].name})),
+    v=>state.snd.inst===v, v=>{ state.snd.inst=v; sndSample(v); });
+  chipGroup(document.getElementById("sndVary"), [{v:false,label:"immer die Standard-Klangfarbe"},{v:true,label:"pro Frage wechseln"}],
+    v=>state.snd.vary===v, v=>{ state.snd.vary=v; sndSettings(); });
+  chipGroup(document.getElementById("sndPool"), INSTR_IDS.map(i=>({v:i,label:INSTR[i].name})),
+    v=>state.snd.pool.includes(v), v=>{ toggleKeep(state.snd.pool,v,INSTR_IDS); if(state.snd.pool.includes(v)) sndSample(v); });
+  const sw=document.getElementById("sndSplit"); sw.checked=state.snd.split;
+  document.getElementById("sndPoolWrap").hidden = !(state.snd.vary || state.snd.split);
+  sndSummary();
+}
+function sndSummary(){
+  let t=INSTR[state.snd.inst].name;
+  if(state.snd.vary) t=`Quiz: ${state.snd.pool.length} Instrumente im Wechsel`;
+  if(state.snd.split) t+=" · Ton 1 ≠ Ton 2";
+  document.getElementById("sndSum").textContent=t;
+}
+document.getElementById("sndSplit").onchange=e=>{ state.snd.split=e.target.checked; save(); sndSettings(); };
+["sndInst","sndVary","sndPool"].forEach(id=>document.getElementById(id).addEventListener("click",()=>setTimeout(sndSummary,0)));
+sndSettings();
 /* Ring um den Play-Button der aktiven Ansicht, solange Töne klingen */
 let pulseTimer;
 function pulse(ms){
@@ -960,7 +1084,7 @@ let q=null, answered=false, right=0, total=0, streak=0;
 function newQuestion(autoplay=true){
   const semis = pick(state.iv), mode = pick(state.modes);
   const root = mode==="down" ? 60+Math.floor(Math.random()*12) : 50+Math.floor(Math.random()*12);
-  q = {semis, mode, root}; answered=false;
+  q = {semis, mode, root, insts:quizInsts()}; answered=false;
   document.getElementById("qPill").textContent = `Frage ${total+1}`;
   document.getElementById("qMode").textContent = MODES.find(m=>m.id===mode).name;
   document.getElementById("qHint").textContent = "Welches Intervall hörst du?";
@@ -968,7 +1092,7 @@ function newQuestion(autoplay=true){
   document.getElementById("qNext").hidden = true;
   document.getElementById("qReplay").hidden = false;
   renderAnswers();
-  if(autoplay) playInterval(root,semis,mode);
+  if(autoplay) playInterval(root,semis,mode,q.insts);
 }
 function renderAnswers(){
   const box=document.getElementById("qAnswers"); box.innerHTML="";
@@ -997,14 +1121,15 @@ function answer(s){
   fb.className="feedback "+(ok?"ok":"no"); fb.hidden=false;
   fb.innerHTML = `<strong>${ok?"Richtig!":"Leider nicht."} Gesucht war: ${iv.name}</strong>
     <span>${nameOf(q.root)} → ${nameOf(second)} · ${q.semis} Halbtöne · ${MODES.find(m=>m.id===q.mode).name}</span>
+    ${state.snd.vary||state.snd.split ? `<span class="hint">Klang: ${INSTR[q.insts[0]].name}${q.insts[1]!==q.insts[0]?" → "+INSTR[q.insts[1]].name:""}</span>` : ""}
     ${q.mode!=="harm"?`<span class="hint">Merkhilfe ${q.mode==="up"?"aufwärts":"abwärts"}: ${song}</span>`:""}
     ${!ok && s>0 ? `<div class="cmp"><span class="hint">Vergleichen:</span>
       <button type="button" class="cmpbtn right" data-cmp="${q.semis}">${SPK} Gesucht: ${iv.name}</button>
       <button type="button" class="cmpbtn wrong" data-cmp="${s}">${SPK} Deine Wahl: ${ivBy(s).name}</button></div>` : ""}
     ${keyboard(q.root, second)}`;
   // gesuchtes und falsch gewähltes Intervall auf demselben Startton anhören
-  const r0=q.root, m0=q.mode;
-  fb.querySelectorAll("[data-cmp]").forEach(b=>b.onclick=()=>playInterval(r0, +b.dataset.cmp, m0));
+  const r0=q.root, m0=q.mode, i0=q.insts;
+  fb.querySelectorAll("[data-cmp]").forEach(b=>b.onclick=()=>playInterval(r0, +b.dataset.cmp, m0, i0));
   document.getElementById("qNext").hidden=false;
   document.getElementById("qHint").textContent = "Mit „Nochmal hören“ kannst du vergleichen.";
   updateStats(); save();
@@ -1024,8 +1149,8 @@ function updateStats(){
     tb.insertAdjacentHTML("beforeend",`<tr><td>${ivBy(s).name}</td><td class="r">${st.r}/${st.t}</td><td class="pc"><div class="bar${cls}"><div><i style="width:${p}%"></i></div><small>${p} %</small></div></td></tr>`);
   });
 }
-document.getElementById("qPlay").onclick=()=>{ if(!q || answered) newQuestion(); else playInterval(q.root,q.semis,q.mode); };
-document.getElementById("qReplay").onclick=()=>q&&playInterval(q.root,q.semis,q.mode);
+document.getElementById("qPlay").onclick=()=>{ if(!q || answered) newQuestion(); else playInterval(q.root,q.semis,q.mode,q.insts); };
+document.getElementById("qReplay").onclick=()=>q&&playInterval(q.root,q.semis,q.mode,q.insts);
 document.getElementById("qNext").onclick=()=>newQuestion();
 document.getElementById("qReset").onclick=()=>{ stats={}; right=total=streak=0; updateStats(); save(); };
 
