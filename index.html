@@ -931,8 +931,10 @@ function voice(inst, midi, t0, dur, vol){
   let end=t0+dur;
   const G=out.gain;
   // Hüllkurve: Anschlag, Halten, Ausklingen
-  const sustainEnv=(att,lvl,rel)=>{ G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(lvl*vol,t0+att);
-    G.setValueAtTime(lvl*vol,Math.max(t0+att,end-0.001)); G.exponentialRampToValueAtTime(0.0001,end+rel); end+=rel; };
+  // dur = gesamte Klingdauer inkl. Ausklingen, damit Töne nicht ineinanderlaufen
+  const sustainEnv=(att,lvl,rel)=>{ att=Math.min(att,dur*0.3); rel=Math.min(rel,dur*0.35);
+    G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(lvl*vol,t0+att);
+    G.setValueAtTime(lvl*vol,Math.max(t0+att,end-rel)); G.exponentialRampToValueAtTime(0.0001,end); };
   const vibrato=(o,rate,depth,delay)=>{ const l=c.createOscillator(), lg=c.createGain(); l.frequency.value=rate; lg.gain.setValueAtTime(0,t0);
     lg.gain.linearRampToValueAtTime(o.frequency.value*depth,t0+delay); l.connect(lg); lg.connect(o.frequency); nodes.push(lg); oscs.push(l); };
   if(inst==="organ"){
@@ -943,7 +945,7 @@ function voice(inst, midi, t0, dur, vol){
     b.frequency.setValueAtTime(Math.min(9000,f*7),t0); b.frequency.exponentialRampToValueAtTime(Math.max(300,f*1.6),t0+0.6);
     [[1,.5,"triangle"],[2,.28,"sine"],[3,.18,"sine"],[4,.1,"sine"],[5,.06,"sine"]].forEach(([h,a,ty])=>osc(ty,f*h,a,b));
     G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(0.42*vol,t0+0.004);
-    G.exponentialRampToValueAtTime(0.12*vol,t0+0.25); G.exponentialRampToValueAtTime(0.0001,t0+Math.max(0.6,dur*1.2)); end=t0+Math.max(0.6,dur*1.2);
+    G.exponentialRampToValueAtTime(0.12*vol,t0+Math.min(0.25,dur*0.4)); G.exponentialRampToValueAtTime(0.0001,end);
   } else if(inst==="flute"){
     const o=osc("sine",f,.55); osc("sine",f*2,.08); osc("sine",f*3,.03);
     vibrato(o,5,0.006,0.25);
@@ -965,10 +967,10 @@ function voice(inst, midi, t0, dur, vol){
     sustainEnv(0.16,0.5,0.25);
   } else if(inst==="marimba"){
     osc("sine",f,.6); const h=osc("sine",f*4,.0); 
-    const hg=nodes[nodes.length-1].gain; hg.setValueAtTime(.22,t0); hg.exponentialRampToValueAtTime(0.0001,t0+0.12);
+    const hg=nodes[nodes.length-1].gain; hg.setValueAtTime(.22,t0); hg.exponentialRampToValueAtTime(0.0001,t0+Math.min(0.12,dur*0.5));
     osc("sine",f*10,.04);
-    G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(0.5*vol,t0+0.003); G.exponentialRampToValueAtTime(0.0001,t0+Math.min(1.1,0.5+dur*0.4));
-    end=t0+Math.min(1.1,0.5+dur*0.4);
+    end=t0+Math.min(dur,1.1);
+    G.setValueAtTime(0.0001,t0); G.exponentialRampToValueAtTime(0.5*vol,t0+0.003); G.exponentialRampToValueAtTime(0.0001,end);
   } else { // sine
     osc("sine",f,.6);
     sustainEnv(0.015,0.2,0.1);
@@ -983,9 +985,10 @@ function voice(inst, midi, t0, dur, vol){
 // insts: [Instrument Ton 1, Instrument Ton 2] – ohne Angabe die Standard-Klangfarbe
 function playInterval(root, semis, mode, insts){
   const c = ac(), t = c.currentTime+0.05, [i1,i2] = insts || [];
-  if(mode==="harm"){ tone(root,t,1.8,1,i1); tone(root+semis,t,1.8,1,i2); }
-  else if(mode==="up"){ tone(root,t,1.3,1,i1); tone(root+semis,t+0.75,1.3,1,i2); }
-  else { tone(root,t,1.3,1,i1); tone(root-semis,t+0.75,1.3,1,i2); }
+  // melodisch: Ton 1 klingt 0,72 s und ist vorbei, bevor Ton 2 nach 0,8 s einsetzt
+  if(mode==="harm"){ tone(root,t,1.6,1,i1); tone(root+semis,t,1.6,1,i2); }
+  else if(mode==="up"){ tone(root,t,0.72,1,i1); tone(root+semis,t+0.8,1.2,1,i2); }
+  else { tone(root,t,0.72,1,i1); tone(root-semis,t+0.8,1.2,1,i2); }
   pulse(2000);
 }
 
@@ -1227,7 +1230,7 @@ document.getElementById("sgCheck").onclick=()=>{
   if(!sg) newSing();
   if(pc.on){ pcStop(); document.getElementById("pcBox").hidden=true; }
   const target = sg.dir==="up" ? sg.root+sg.semis : sg.root-sg.semis;
-  const t=ac().currentTime+0.05; tone(sg.root,t); tone(target,t+0.75,1.6); pulse(2400);
+  const t=ac().currentTime+0.05; tone(sg.root,t,0.72); tone(target,t+0.8,1.4); pulse(2400);
   document.getElementById("sgNotes").innerHTML=`${nameOf(sg.root)} ${sg.dir==="up"?"↗":"↘"} <span class="q">${nameOf(target)}</span>`;
   const kb=document.getElementById("sgKb"); kb.innerHTML=keyboard(sg.root,target); kb.hidden=false;
 };
@@ -1392,7 +1395,7 @@ function pcResult(ok){
   st.t++; if(ok){ st.r++; sgStreak++; } else sgStreak=0;
   sgUpdateStats();
   // zum Vergleich Start- und Zielton vorspielen
-  setTimeout(()=>{ const c=ac(), t=c.currentTime+0.05; tone(sg.root,t); tone(target,t+0.75,1.6); pulse(2400); }, 350);
+  setTimeout(()=>{ const c=ac(), t=c.currentTime+0.05; tone(sg.root,t,0.72); tone(target,t+0.8,1.4); pulse(2400); }, 350);
 }
 $pc("pcStart").onclick=pcStart;
 
@@ -1820,7 +1823,7 @@ function ckPlayChords(){
   const c=ac(); let t=c.currentTime+0.05;
   ck.q.chords.forEach(ch=>{
     const base=48+ch.pc, notes=QF[ch.q].map(s=>base+s).map(m=>m>64?m-12:m);
-    notes.forEach(m=>tone(m,t,1.05,0.55)); tone(base>59?base-24:base-12,t,1.05,0.5); t+=1.0;
+    notes.forEach(m=>tone(m,t,0.94,0.55)); tone(base>59?base-24:base-12,t,0.94,0.5); t+=1.0;
   });
 }
 $pc("ckPlay").onclick=ckPlayChords;
@@ -2022,7 +2025,7 @@ function mdPlayNotes(notes, withCad){
     t+=1.6;
   }
   const d=TEMPO[state.md.tempo];
-  notes.forEach((m,i)=>tone(m,t+i*d,d*1.25,1));
+  notes.forEach((m,i)=>tone(m,t+i*d,d*0.92,1));
   const total=(t-c.currentTime)+notes.length*d;
   pulse(total*1000);
 }
@@ -2243,7 +2246,7 @@ function cdPlaySeq(seq, withCad){
   let t=c.currentTime+0.05;
   const play=(voices)=>voices.forEach(notes=>{
     const vol=Math.min(1,1.6/notes.length);
-    notes.forEach(m=>tone(m,t,d*1.15,vol)); t+=d;
+    notes.forEach(m=>tone(m,t,d*0.94,vol)); t+=d;
   });
   if(withCad){ play(cdVoiceAll(k,[0,3,4,0])); t+=d*0.6; }
   play(cdVoiceAll(k,seq));
